@@ -1,0 +1,112 @@
+"""Signing in from Server Settings, against a fake server and keychain."""
+
+import json
+
+import pytest
+import requests
+
+from avogadro_webmo import cache, config, settings
+
+OLD = {"url": "https://old.example/cgi-bin/webmo/rest.cgi", "username": "guest"}
+NEW_URL = "https://new.example/cgi-bin/webmo/rest.cgi"
+
+
+class Keyring:
+    def __init__(self):
+        self.secrets = {}
+
+    def set_password(self, service, account, value):
+        self.secrets[account] = value
+
+    def get_password(self, service, account):
+        return self.secrets.get(account)
+
+    def delete_password(self, service, account):
+        del self.secrets[account]
+
+
+class Response:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self.ok = status_code < 400
+        self.text = json.dumps(payload)
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+class Server:
+    def __init__(self):
+        self.password = "secret"
+
+    def request(self, method, url, params=None, data=None, timeout=None):
+        if url.endswith("/status"):
+            return Response(200, {"version": "26.0"})
+        if url.endswith("/sessions"):
+            if data["password"] != self.password:
+                return Response(401, {"error": "Invalid username or password"})
+            return Response(200, {"token": "new"})
+        raise AssertionError(f"unexpected request {url}")
+
+
+@pytest.fixture
+def server(monkeypatch):
+    fake = Server()
+    monkeypatch.setattr(
+        requests.Session, "request", lambda _, *a, **k: fake.request(*a, **k)
+    )
+    return fake
+
+
+@pytest.fixture
+def keyring(monkeypatch):
+    fake = Keyring()
+    monkeypatch.setattr(config, "_keyring", lambda: fake)
+    return fake
+
+
+def sign_in(url=NEW_URL, username="guest", password="secret"):
+    return settings.run(
+        {
+            "options": {
+                "Server URL": url,
+                "Username": username,
+                "Password": password,
+            }
+        }
+    )
+
+
+@pytest.fixture
+def old_account(keyring):
+    config.save_config(OLD)
+    config.save_password(OLD, "old-secret")
+    config.save_token(OLD, "old-token", 24)
+    path = cache.cache_path(OLD)
+    path.parent.mkdir(parents=True)
+    path.write_text("{}")
+    return path
+
+
+def test_a_failed_sign_in_keeps_the_old_account(server, keyring, old_account):
+    secrets = dict(keyring.secrets)
+    stored = config.load_config()
+    sign_in(password="wrong")
+    assert keyring.secrets == secrets
+    assert config.load_config() == stored
+    assert old_account.exists()
+
+
+def test_a_successful_sign_in_forgets_the_old_account(server, keyring, old_account):
+    sign_in()
+    assert not old_account.exists()
+    assert not any(OLD["url"] in account for account in keyring.secrets)
+    assert config.load_config()["url"] == NEW_URL
+    assert config.load_token(config.load_config()) == "new"
+
+
+def test_a_token_file_survives_forgetting_the_old_account(server):
+    config.save_config(OLD)
+    sign_in()
+    assert config.load_token(config.load_config()) == "new"

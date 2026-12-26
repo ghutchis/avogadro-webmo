@@ -55,16 +55,17 @@ def run(avo_input):
             return {"message": _describe(cfg)}
         return {"message": "A password is required to sign in to WebMO."}
 
-    if previous.get("url") != url or previous.get("username") != username:
-        # The stored secrets belong to the old account; they are useless now,
-        # and so are that account's cached job listings.
-        config.forget(previous)
-        cache.forget(previous)
-
     try:
         client.login(password, hours)
     except WebMOError as error:
         return {"message": f"WebMO refused the sign-in.\n{error}"}
+
+    old = (previous.get("url"), previous.get("username"))
+    if all(old) and old != (url, username):
+        # The new account works, so the old one's secrets and cached listings
+        # can go. Before save_token: forget() removes the token file.
+        config.forget(previous)
+        cache.forget(previous)
 
     config.save_config(cfg)
     in_keychain = config.save_token(cfg, client.token, hours)
