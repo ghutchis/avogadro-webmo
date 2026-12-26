@@ -4,7 +4,7 @@
 """Drive the plugin the way Avogadro does, without launching Avogadro.
 
     pixi run demo-login  [url] [username] [password]
-    pixi run demo-options [settings|open]
+    pixi run demo-options
     pixi run demo-open   <jobNumber>
 
 Defaults point at the public WebMO demo server (guest/guest).
@@ -37,14 +37,15 @@ def _login(argv):
             }
         }
     )
-    print(result.get("message") or json.dumps(result))
+    for key in ("message", "warning", "error"):
+        if key in result:
+            print(result[key])
     print(f"  config : {config.config_path()}")
 
 
-def _options(argv):
-    feature = argv[0] if argv else "open"
-    handler = {"settings": settings, "open": jobs}[feature]
-    print(json.dumps(handler.user_options({}), indent=2))
+def _options(_argv):
+    # Only "open" builds its form; the settings one is a static file.
+    print(json.dumps(jobs.user_options({}), indent=2))
 
 
 def _open(argv):

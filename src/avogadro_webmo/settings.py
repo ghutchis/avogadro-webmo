@@ -9,8 +9,16 @@ and restores it next time -- and deliberately never persists a password field,
 so the one value that must not be remembered is not.
 """
 
+import urllib.parse
+
 from . import cache, config
 from .client import WebMOClient, WebMOError, normalize_url
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+HTTP_WARNING = (
+    "This server uses http, so your password and jobs travel unencrypted. "
+    "Use https if the server supports it."
+)
 
 
 def run(avo_input):
@@ -21,14 +29,14 @@ def run(avo_input):
     try:
         url = normalize_url(options.get("Server URL", ""))
     except WebMOError as error:
-        return {"message": str(error)}
+        return {"error": str(error)}
 
     username = (options.get("Username") or "").strip()
     password = options.get("Password") or ""
     hours = int(options.get("Session length (hours)") or cfg["session_hours"])
 
     if not username:
-        return {"message": "A WebMO user name is required."}
+        return {"error": "A WebMO user name is required."}
 
     cfg.update(
         url=url,
@@ -44,7 +52,7 @@ def run(avo_input):
     try:
         status = client.status()
     except WebMOError as error:
-        return {"message": f"Could not reach that server.\n{error}"}
+        return {"error": f"Could not reach that server.\n{error}"}
     cfg["server_version"] = status.get("version", "")
 
     if not password:
@@ -53,12 +61,12 @@ def run(avo_input):
         if previous.get("url") == url and previous.get("username") == username:
             config.save_config(cfg)
             return {"message": _describe(cfg)}
-        return {"message": "A password is required to sign in to WebMO."}
+        return {"error": "A password is required to sign in to WebMO."}
 
     try:
         client.login(password, hours)
     except WebMOError as error:
-        return {"message": f"WebMO refused the sign-in.\n{error}"}
+        return {"error": f"WebMO refused the sign-in.\n{error}"}
 
     old = (previous.get("url"), previous.get("username"))
     if all(old) and old != (url, username):
@@ -81,6 +89,10 @@ def run(avo_input):
             f"{config.token_fallback_path()} (readable only by you). The "
             "password was not stored."
         )
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme == "http" and parsed.hostname not in LOCAL_HOSTS:
+        # One box, not a message and then a warning.
+        return {"warning": f"{message}\n\n{HTTP_WARNING}"}
     return {"message": message}
 
 

@@ -123,7 +123,7 @@ def test_no_selection_leaves_the_molecule_alone(offline):
 def test_an_unfinished_job_is_reported_rather_than_imported(offline):
     row = jobs.DELIMITER.join(["1963200", "CH2O", "", "", ""])
     result = jobs.run({"options": {"Job": row}})
-    assert "running" in result["message"]
+    assert "running" in result["warning"]
     assert "qcjson" not in result
 
 
@@ -182,3 +182,19 @@ def test_an_expired_session_mid_list_is_reported(offline, monkeypatch):
     options = jobs.user_options({})["userOptions"]
     assert list(options) == ["Status"]
     assert "expired" in options["Status"]["default"]
+
+
+@pytest.mark.parametrize("job", ["junk", "1963207"])
+def test_failures_are_reported_as_errors(offline, monkeypatch, job):
+    def refuse(number):
+        raise WebMOError("No such job")
+
+    monkeypatch.setattr(offline, "results", refuse)
+    assert list(jobs.run({"options": {"Job": job}})) == ["error"]
+
+
+@pytest.mark.parametrize("results", [{}, {**RESULTS, "success": False}])
+def test_useless_results_are_not_a_plain_message(offline, monkeypatch, results):
+    monkeypatch.setattr(offline, "results", lambda number: dict(results))
+    reply = jobs.run({"options": {"Job": "1963207"}})
+    assert list(reply) == ["warning" if results else "error"]

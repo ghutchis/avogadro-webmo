@@ -110,3 +110,33 @@ def test_a_token_file_survives_forgetting_the_old_account(server):
     config.save_config(OLD)
     sign_in()
     assert config.load_token(config.load_config()) == "new"
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"url": ""},
+        {"username": ""},
+        {"password": ""},
+        {"password": "wrong"},
+    ],
+)
+def test_a_failed_sign_in_is_an_error(server, keyring, options):
+    assert list(sign_in(**options)) == ["error"]
+
+
+@pytest.mark.parametrize(
+    "url, key",
+    [
+        ("http://new.example", "warning"),
+        ("https://new.example", "message"),
+        ("http://localhost:8080", "message"),
+        ("http://127.0.0.1", "message"),
+        ("http://[::1]/webmo", "message"),
+    ],
+)
+def test_plain_http_is_warned_about(server, keyring, url, key):
+    result = sign_in(url=url)
+    assert list(result) == [key]
+    assert "Connected to WebMO" in result[key]
+    assert ("unencrypted" in result[key]) == (key == "warning")

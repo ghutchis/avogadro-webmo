@@ -62,7 +62,7 @@ def run(avo_input):
 
     number = selected.split(DELIMITER, 1)[0].strip()
     if not number.isdigit():
-        return {"message": f"Could not read a job number from {selected!r}."}
+        return {"error": f"Could not read a job number from {selected!r}."}
 
     try:
         cfg = config.load_config()
@@ -73,7 +73,7 @@ def run(avo_input):
         status = str(metadata.get("jobStatus", "")).lower()
         if status and status != "complete":
             return {
-                "message": (
+                "warning": (
                     f"Job {number} is {status}, so it has no results to read."
                     + (
                         f"\nFailure code {metadata['failureCode']}."
@@ -84,12 +84,12 @@ def run(avo_input):
             }
         results = client.results(number)
     except WebMOError as error:
-        return {"message": str(error)}
+        return {"error": str(error)}
 
     if not results.get("symbols") or not results.get("geometry"):
-        return {"message": f"Job {number} returned no structure."}
+        return {"error": f"Job {number} returned no structure."}
     if results.get("success") is False:
-        return {"message": f"WebMO reports job {number} did not succeed."}
+        return {"warning": f"WebMO reports job {number} did not succeed."}
 
     qcjson.normalize(results, metadata)
 
