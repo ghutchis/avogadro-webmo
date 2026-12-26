@@ -83,7 +83,9 @@ class WebMOClient:
                 timeout=self.timeout,
             )
         except requests.RequestException as error:
-            raise WebMOError(f"Could not reach {self.url}: {error}") from error
+            # Never quote the exception: its URL carries the session token, and
+            # the traceback reaches stderr, which Avogadro may show.
+            raise WebMOError(_transport_error(self.url, error)) from None
 
         if response.status_code in (401, 403):
             raise WebMOAuthError(_server_error(response) or "Not authorized.")
@@ -141,6 +143,16 @@ class WebMOClient:
         """QC_JSON, which Avogadro's qcschema reader parses directly."""
         return self._json("GET", f"/jobs/{number}/results")
 
+
+
+def _transport_error(url, error):
+    """A description of a failed request which names only the endpoint."""
+    # ConnectTimeout is also a ConnectionError, so Timeout is checked first.
+    if isinstance(error, requests.Timeout):
+        return f"{url} did not answer in time."
+    if isinstance(error, requests.exceptions.SSLError):
+        return f"The secure connection to {url} failed. Check its certificate."
+    return f"Could not reach {url} ({type(error).__name__})."
 
 
 def _server_error(response):

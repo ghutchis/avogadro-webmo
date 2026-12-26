@@ -1,6 +1,9 @@
 """URL handling and error translation, with no network."""
 
 import json
+import logging
+import sys
+import traceback
 
 import pytest
 import requests
@@ -121,6 +124,37 @@ def test_a_transport_failure_names_the_server():
     client = client_with(requests.ConnectionError("no route to host"))
     with pytest.raises(WebMOError, match="Could not reach"):
         client.jobs()
+
+
+@pytest.mark.parametrize(
+    "kind, message",
+    [
+        (requests.ConnectTimeout, "did not answer in time"),
+        (requests.ReadTimeout, "did not answer in time"),
+        (requests.exceptions.SSLError, "secure connection"),
+        (requests.ConnectionError, "Could not reach .*ConnectionError"),
+    ],
+)
+def test_the_token_stays_out_of_transport_errors(kind, message):
+    # Built up, so the traceback's quoted source lines cannot contain it.
+    token = "-".join(["s3cret", "token"])
+    failure = kind(f"Max retries exceeded with url: {ENDPOINT}?token={token}")
+    with pytest.raises(WebMOError, match=message) as caught:
+        client_with(failure, token=token).jobs()
+    assert token not in str(caught.value)
+    assert token not in "".join(traceback.format_exception(caught.value))
+
+
+def test_debugging_does_not_log_request_urls(monkeypatch):
+    import avogadro_webmo
+
+    urllib3 = logging.getLogger("urllib3")
+    monkeypatch.setattr(urllib3, "level", logging.NOTSET)
+    monkeypatch.setattr(sys, "argv", ["avogadro-webmo", "nothing", "--debug"])
+    monkeypatch.setattr(avogadro_webmo, "_read_input", lambda: {})
+    monkeypatch.setattr(logging, "basicConfig", lambda **kwargs: None)
+    avogadro_webmo.main()
+    assert urllib3.level == logging.INFO
 
 
 def test_status_needs_no_token():

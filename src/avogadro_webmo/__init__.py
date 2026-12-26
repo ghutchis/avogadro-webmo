@@ -42,6 +42,8 @@ def main():
         stream=sys.stderr,  # never stdout
         format="%(levelname)s %(name)s: %(message)s",
     )
+    # At DEBUG urllib3 logs every request URL, session token included.
+    logging.getLogger("urllib3").setLevel(logging.INFO)
 
     print(json.dumps(_dispatch(args)))
 
