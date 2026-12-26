@@ -8,7 +8,7 @@ import logging
 import time
 
 from . import cache, config, qcjson
-from .client import WebMOError
+from .client import WebMOAuthError, WebMOError
 from .session import connect
 
 logger = logging.getLogger(__name__)
@@ -133,6 +133,8 @@ def _list_jobs():
                 break
             try:
                 metadata = client.job(number)
+            except WebMOAuthError:
+                raise  # no job will load, so say why instead of skipping all
             except WebMOError as error:
                 logger.warning("Skipping job %s: %s", number, error)
                 continue

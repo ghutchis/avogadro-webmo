@@ -102,6 +102,13 @@ def test_401_becomes_an_auth_error_carrying_the_server_text():
         client_with(response).jobs()
 
 
+def test_403_is_not_an_auth_error():
+    response = FakeResponse(403, {"error": "Not your job"})
+    with pytest.raises(WebMOError, match="Not your job") as caught:
+        client_with(response).job(1)
+    assert not isinstance(caught.value, WebMOAuthError)
+
+
 def test_missing_token_is_an_auth_error_before_any_request():
     client = client_with(FakeResponse(payload={}), token=None)
     with pytest.raises(WebMOAuthError):

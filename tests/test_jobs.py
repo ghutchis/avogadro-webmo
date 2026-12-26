@@ -5,7 +5,7 @@ import json
 import pytest
 
 from avogadro_webmo import jobs
-from avogadro_webmo.client import WebMOAuthError
+from avogadro_webmo.client import WebMOAuthError, WebMOError
 
 METADATA = {
     1963207: {
@@ -164,3 +164,27 @@ def test_opening_a_job_reuses_the_metadata_the_picker_cached(offline, monkeypatc
     row = jobs.DELIMITER.join(["1963207", "H2N", "", "", ""])
     assert "qcjson" in jobs.run({"options": {"Job": row}})
     assert asked == [], "a completed job was fetched again to open it"
+
+
+def refusing(offline, monkeypatch, number, error):
+    original = offline.job
+
+    def job(asked):
+        if asked == number:
+            raise error
+        return original(asked)
+
+    monkeypatch.setattr(offline, "job", job)
+
+
+def test_a_forbidden_job_is_skipped_and_the_rest_listed(offline, monkeypatch):
+    refusing(offline, monkeypatch, 1963207, WebMOError("Not authorized."))
+    table = jobs.user_options({})["userOptions"]["Job"]
+    assert [row[0] for row in table["rows"]] == ["1963200"]
+
+
+def test_an_expired_session_mid_list_is_reported(offline, monkeypatch):
+    refusing(offline, monkeypatch, 1963200, WebMOAuthError("session expired"))
+    options = jobs.user_options({})["userOptions"]
+    assert list(options) == ["Status"]
+    assert "expired" in options["Status"]["default"]

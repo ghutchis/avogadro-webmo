@@ -4,11 +4,19 @@
 """Turn stored configuration into a logged-in client."""
 
 from . import config
-from .client import WebMOAuthError, WebMOClient, WebMOError
+from .client import WebMOAuthError, WebMOClient
 
 NOT_CONFIGURED = (
     "No WebMO server configured.\nRun Extensions › WebMO › Server "
     "Settings… first."
+)
+EXPIRED = (
+    "The WebMO session has expired.\nRun Extensions › WebMO › "
+    "Server Settings… to sign in again."
+)
+REFUSED = (
+    "WebMO refused the stored password.\nRun Extensions › WebMO › "
+    "Server Settings… to sign in again."
 )
 
 
@@ -23,21 +31,23 @@ def connect(cfg=None):
         raise WebMOAuthError(NOT_CONFIGURED)
 
     client = WebMOClient(cfg["url"], cfg["username"], config.load_token(cfg))
+
+    def sign_in():
+        # If the password went into the keychain we can renew without
+        # bothering the user.
+        password = config.load_password(cfg)
+        if not password:
+            raise WebMOAuthError(EXPIRED)
+        hours = int(cfg.get("session_hours", 24))
+        try:
+            client.login(password, hours)
+        except WebMOAuthError:
+            raise WebMOAuthError(REFUSED) from None
+        config.save_token(cfg, client.token, hours)
+
     if client.token:
-        return client
-
-    # The token is missing or has expired. If the password went into the
-    # keychain we can renew without bothering the user.
-    password = config.load_password(cfg)
-    if not password:
-        raise WebMOAuthError(
-            "The WebMO session has expired.\nRun Extensions › WebMO › "
-            "Server Settings… to sign in again."
-        )
-    hours = int(cfg.get("session_hours", 24))
-    client.login(password, hours)
-    config.save_token(cfg, client.token, hours)
+        # The server may have dropped it before its expiry date.
+        client.renew = sign_in
+    else:
+        sign_in()
     return client
-
-
-__all__ = ["connect", "WebMOAuthError", "WebMOError", "NOT_CONFIGURED"]

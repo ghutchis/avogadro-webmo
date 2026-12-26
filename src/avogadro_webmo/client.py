@@ -63,15 +63,29 @@ class WebMOClient:
         self.username = username
         self.token = token
         self.timeout = timeout
+        # A callable which logs in again, setting self.token, for when the
+        # server drops a session we still believed in.
+        self.renew = None
         self._session = requests.Session()
 
     # -- transport ----------------------------------------------------------
 
     def _json(self, method, path, *, auth=True, params=None, data=None):
+        if auth and not self.token:
+            raise WebMOAuthError("Not logged in to WebMO.")
+        try:
+            return self._request(method, path, auth, params, data)
+        except WebMOAuthError:
+            if not auth or self.renew is None:
+                raise
+            # Once only: if the new token is refused too, that is the answer.
+            renew, self.renew = self.renew, None
+            renew()
+            return self._request(method, path, auth, params, data)
+
+    def _request(self, method, path, auth, params, data):
         params = dict(params or {})
         if auth:
-            if not self.token:
-                raise WebMOAuthError("Not logged in to WebMO.")
             params.update(token=self.token, username=self.username)
 
         try:
@@ -87,8 +101,11 @@ class WebMOClient:
             # the traceback reaches stderr, which Avogadro may show.
             raise WebMOError(_transport_error(self.url, error)) from None
 
-        if response.status_code in (401, 403):
+        if response.status_code == 401:
             raise WebMOAuthError(_server_error(response) or "Not authorized.")
+        if response.status_code == 403:
+            # This one job is off limits; the session itself is fine.
+            raise WebMOError(_server_error(response) or "Not authorized.")
         if not response.ok:
             detail = _server_error(response) or f"HTTP {response.status_code}"
             raise WebMOError(f"{method} {path} failed: {detail}")
