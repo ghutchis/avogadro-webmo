@@ -125,32 +125,30 @@ def _molecule_name(metadata):
     return name
 
 
-def _list_jobs(deadline):
-    """Headers and rows for the table, plus a line describing them."""
-    cfg = config.load_config()
-    client = connect(cfg, deadline)
+def fetch_jobs(client, cfg, progress=None):
+    """Metadata for the recent jobs, from the cache where possible.
 
+    Returns (number, metadata) pairs, how many jobs were asked for, and whether
+    the client's deadline cut the list short.
+    """
     filters = {}
     if cfg["only_completed"]:
         filters["status"] = "complete"
 
     numbers = client.jobs(**filters)
-    wanted = int(cfg["job_count"])
-    numbers = numbers[:wanted]
-
-    # The status only varies when unfinished jobs are listed too.
-    with_status = not cfg["only_completed"]
-    headers = HEADERS + ["Status"] if with_status else HEADERS
+    numbers = numbers[: int(cfg["job_count"])]
 
     memo = cache.JobCache.load(cfg)
-    rows = []
+    found = []
     truncated = False
-    for number in numbers:
+    for done, number in enumerate(numbers):
+        if progress:
+            progress(done, len(numbers))
         metadata = memo.get(number)
         if metadata is None:
             # Only a request has to beat the clock; cache hits are free, so
             # they are still listed once time is up.
-            if time.monotonic() >= deadline:
+            if client.deadline is not None and time.monotonic() >= client.deadline:
                 truncated = True
                 continue
             try:
@@ -164,6 +162,22 @@ def _list_jobs(deadline):
                 logger.warning("Skipping job %s: %s", number, error)
                 continue
             memo.put(number, metadata)
+        found.append((number, metadata))
+    return found, len(numbers), truncated
+
+
+def _list_jobs(deadline):
+    """Headers and rows for the table, plus a line describing them."""
+    cfg = config.load_config()
+    client = connect(cfg, deadline)
+    found, total, truncated = fetch_jobs(client, cfg)
+
+    # The status only varies when unfinished jobs are listed too.
+    with_status = not cfg["only_completed"]
+    headers = HEADERS + ["Status"] if with_status else HEADERS
+
+    rows = []
+    for number, metadata in found:
         row = _row(number, metadata)
         if with_status:
             row.append(str(metadata.get("jobStatus", "")))
@@ -175,7 +189,7 @@ def _list_jobs(deadline):
         row[0] = row[0].rjust(width)
 
     where = f"{cfg['username']} @ {urllib.parse.urlsplit(cfg['url']).netloc}"
-    status = f"{len(rows)} of {len(numbers)} recent jobs · {where}"
+    status = f"{len(rows)} of {total} recent jobs · {where}"
     if truncated:
         status += (
             f"\nStopped after {FETCH_BUDGET_SECONDS:.0f} s; reopen to list the rest."

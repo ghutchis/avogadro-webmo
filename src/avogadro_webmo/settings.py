@@ -9,10 +9,17 @@ and restores it next time -- and deliberately never persists a password field,
 so the one value that must not be remembered is not.
 """
 
+import json
+import logging
+import os
 import urllib.parse
+from functools import partial
 
-from . import cache, config
-from .client import WebMOClient, WebMOError, normalize_url
+from . import cache, config, jobs
+from .client import WebMOAuthError, WebMOClient, WebMOError, normalize_url
+from .session import connect
+
+logger = logging.getLogger(__name__)
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 HTTP_WARNING = (
@@ -60,7 +67,19 @@ def run(avo_input):
         # password, as long as a session is already stored for them.
         if previous.get("url") == url and previous.get("username") == username:
             config.save_config(cfg)
-            return {"message": _describe(cfg)}
+            try:
+                _fill_cache(connect(cfg), cfg)
+            except WebMOAuthError:
+                return {
+                    "warning": "Settings saved, but there is no current session. "
+                    "Enter your password to sign in again."
+                }
+            except WebMOError as error:
+                logger.warning("Could not list recent jobs: %s", error)
+            return {
+                "message": f"Settings saved.\n{username} @ {url}\n"
+                f"WebMO {cfg['server_version']}."
+            }
         return {"error": "A password is required to sign in to WebMO."}
 
     try:
@@ -79,6 +98,12 @@ def run(avo_input):
     in_keychain = config.save_token(cfg, client.token, hours)
     config.save_password(cfg, password)
 
+    # Only now that everything is saved: Cancel kills the process.
+    try:
+        _fill_cache(client, cfg)
+    except Exception:  # signed in all the same
+        logger.warning("Could not list recent jobs", exc_info=True)
+
     message = (
         f"Connected to WebMO {cfg['server_version']} as {username}.\n"
         f"The session lasts {hours} hour(s)."
@@ -96,10 +121,17 @@ def run(avo_input):
     return {"message": message}
 
 
-def _describe(cfg):
-    if not cfg.get("url"):
-        return "Not configured yet."
-    signed_in = config.load_token(cfg) is not None
-    state = "signed in" if signed_in else "no current session"
-    version = cfg.get("server_version") or "unknown version"
-    return f"{cfg['username']} @ {cfg['url']}\nWebMO {version}, {state}."
+def _fill_cache(client, cfg):
+    """Fetch the recent jobs now, where there is no deadline, so that Open Job
+    finds them cached."""
+    progress = partial(report_progress, "Listing recent jobs…")
+    jobs.fetch_jobs(client, cfg, progress=progress)
+
+
+def report_progress(message, value, maximum):
+    """One line of Avogadro's progress protocol."""
+    # Older Avogadro cannot parse these lines, so wait to be asked for them.
+    if not os.environ.get("AVO_PROGRESS_PROTOCOL"):
+        return
+    payload = {"message": message, "value": value, "maximum": maximum}
+    print(json.dumps({"avogadro": payload}), flush=True)

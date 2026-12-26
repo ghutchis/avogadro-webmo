@@ -39,6 +39,8 @@ RESULTS = {
 
 
 class FakeClient:
+    deadline = None
+
     def __init__(self, numbers=(1963207, 1963200)):
         self.numbers = list(numbers)
         self.filters = None
