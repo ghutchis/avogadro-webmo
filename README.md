@@ -3,9 +3,7 @@
 Browse and import [WebMO](https://www.webmo.net/) jobs from Avogadro over its
 REST/JSON interface.
 
-**Prototype.** It depends on the `table` user-option type, which needs the
-`jsonwidget` / `command` fixes on the avogadrolibs `fix-json-table` branch, so
-it will not work against Avogadro 2.0.
+Requires Avogadro 2.1 or later.
 
 ## Commands
 
@@ -14,9 +12,12 @@ it will not work against Avogadro 2.0.
   directory, a bare host, or the `rest.cgi` endpoint itself. A plain static
   form: Avogadro remembers what was typed and restores it next time, and
   deliberately never remembers a password field, so the server and user name
-  come back but the password does not.
+  come back but the password does not. Signing in also lists your recent jobs,
+  so that Open Job starts with them cached. Signing in over plain `http` to
+  another machine draws a warning.
 * **Extensions › WebMO › Open Job…** — a sortable table of recent jobs; pick
-  one and it is loaded as a molecule.
+  one and it is loaded as a molecule. Or type a job number, which wins over the
+  row picked and need not be in the list.
 
 ## What gets imported
 
@@ -26,9 +27,9 @@ one-based connectivity). So the plugin hands the document straight over rather
 than converting it, and geometry, bonding, partial charges, dipole moment,
 optimization trajectories and vibrational modes all come across.
 
-Two things it repairs first: WebMO names the energy after the method
-(`uhf_energy`, `pm6_energy`, `rb3lyp_energy`) where the reader only looks for
-`total_energy`, and the molecule gets a name tying it back to its job number.
+The one thing the plugin adds is a name tying the molecule back to its job
+number. WebMO names the energy after the method (`uhf_energy`, `pm6_energy`,
+`rb3lyp_energy`), which `qcschema.cpp` resolves itself.
 
 Not imported: orbital energies and molecular orbitals. The reader does not read
 them, and the REST interface does not expose basis sets or MO coefficients, so
@@ -42,11 +43,13 @@ system keychain via `keyring`. Where no keychain is available the token — neve
 the password — falls back to a mode-0600 file next to the config, and the
 plugin says so.
 
+A session the server drops early is renewed with the stored password.
+
 ## Trying it without Avogadro
 
 ```sh
 pixi run demo-login                 # defaults to the public demo server, guest/guest
-pixi run demo-options open          # the exact JSON Avogadro builds the table from
+pixi run demo-options               # the exact JSON Avogadro builds the table from
 pixi run demo-open 1963204          # import one job
 pixi run -e test test               # unit tests, no network
 ```
@@ -56,13 +59,16 @@ pixi run -e test test               # unit tests, no network
 `/jobs` returns **job numbers only**, capped at 250, so each row of the table
 costs one more request at roughly 0.4 s. The server serializes them — a thread
 pool measured no faster than doing them one at a time — so the list is capped
-("Jobs to list", 25 by default) and network fetching is abandoned after 20 s,
-comfortably inside the 30 s Avogadro allows a `--user-options` call.
+("Jobs to list", 25 by default). The whole listing, signing in again included,
+gets 20 s, comfortably inside the 30 s Avogadro allows a `--user-options` call.
+A list cut short continues where it stopped when reopened. Server Settings has
+no such limit.
 
 A finished job never changes again, so its metadata is memoized under
 `<cache dir>/avogadro/webmo/`, one file per server and user. Jobs that are
 still running or queued are never cached, and the file is trimmed to the 2000
-highest job numbers. Measured against the demo server, listing 25 jobs:
+highest job numbers. Each job is saved as it arrives. Measured against the demo
+server, listing 25 jobs:
 
 | | time |
 |---|---|
@@ -71,5 +77,5 @@ highest job numbers. Measured against the demo server, listing 25 jobs:
 | fully warm | 0.6 s |
 
 That matters because Avogadro asks a `user-options = "dynamic"` command to
-rebuild its options *every* time the menu item is opened. Only the fetches are
-subject to the 20 s budget, so a warm list is never truncated.
+rebuild its options *every* time the menu item is opened. Cached jobs cost
+nothing against the 20 s, so a warm list is not cut short.
