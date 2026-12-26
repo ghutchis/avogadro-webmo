@@ -40,7 +40,7 @@ def connect(cfg=None, deadline=None):
         password = config.load_password(cfg)
         if not password:
             raise WebMOAuthError(EXPIRED)
-        hours = int(cfg.get("session_hours", 24))
+        hours = int(cfg["session_hours"])
         try:
             client.login(password, hours)
         except WebMOAuthError:

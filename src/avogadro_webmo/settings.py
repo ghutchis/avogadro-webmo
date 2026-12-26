@@ -25,7 +25,7 @@ def run(avo_input):
 
     username = (options.get("Username") or "").strip()
     password = options.get("Password") or ""
-    hours = int(options.get("Session length (hours)", 24) or 24)
+    hours = int(options.get("Session length (hours)") or cfg["session_hours"])
 
     if not username:
         return {"message": "A WebMO user name is required."}
@@ -34,8 +34,8 @@ def run(avo_input):
         url=url,
         username=username,
         session_hours=hours,
-        job_count=int(options.get("Jobs to list", 25) or 25),
-        only_completed=bool(options.get("Only completed jobs", True)),
+        job_count=int(options.get("Jobs to list") or cfg["job_count"]),
+        only_completed=bool(options.get("Only completed jobs", cfg["only_completed"])),
     )
 
     # /status needs no token, so it separates "wrong URL" from "wrong password"

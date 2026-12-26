@@ -8,7 +8,11 @@ import requests
 from avogadro_webmo import config, session
 from avogadro_webmo.client import WebMOAuthError
 
-CFG = {"url": "https://host.example/cgi-bin/webmo/rest.cgi", "username": "guest"}
+CFG = {
+    **config.DEFAULTS,
+    "url": "https://host.example/cgi-bin/webmo/rest.cgi",
+    "username": "guest",
+}
 
 
 class Response:

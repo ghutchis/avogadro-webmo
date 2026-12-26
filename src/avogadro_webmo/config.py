@@ -26,6 +26,7 @@ DEFAULTS = {
     "url": "",
     "username": "",
     "server_version": "",
+    "session_hours": 24,
     "job_count": 25,
     "only_completed": True,
 }
@@ -89,28 +90,49 @@ def _account(config):
     return f"{config.get('username', '')}@{config.get('url', '')}"
 
 
-def save_password(config, password):
-    """Storing the password is what lets an expired token renew silently."""
+def _get_secret(account):
+    keyring = _keyring()
+    if keyring is None:
+        return None
+    try:
+        return keyring.get_password(SERVICE, account)
+    except Exception as error:
+        logger.warning("Could not read from the keychain: %s", error)
+        return None
+
+
+def _set_secret(account, value):
+    """True when the keychain took it."""
     keyring = _keyring()
     if keyring is None:
         return False
     try:
-        keyring.set_password(SERVICE, _account(config), password)
+        keyring.set_password(SERVICE, account, value)
         return True
     except Exception as error:
-        logger.warning("Could not store password in the keychain: %s", error)
+        logger.warning("Could not write to the keychain: %s", error)
         return False
+
+
+def _delete_secret(account):
+    keyring = _keyring()
+    if keyring is None:
+        return
+    try:
+        keyring.delete_password(SERVICE, account)
+    except Exception:
+        # Deleting an entry that was never stored raises, and that is the
+        # outcome we wanted anyway.
+        pass
+
+
+def save_password(config, password):
+    """Storing the password is what lets an expired token renew silently."""
+    return _set_secret(_account(config), password)
 
 
 def load_password(config):
-    keyring = _keyring()
-    if keyring is None:
-        return None
-    try:
-        return keyring.get_password(SERVICE, _account(config))
-    except Exception as error:
-        logger.warning("Could not read password from the keychain: %s", error)
-        return None
+    return _get_secret(_account(config))
 
 
 def save_token(config, token, hours):
@@ -118,14 +140,9 @@ def save_token(config, token, hours):
     expires = datetime.now(timezone.utc) + timedelta(hours=hours)
     blob = json.dumps({"token": token, "expires": expires.isoformat()})
 
-    keyring = _keyring()
-    if keyring is not None:
-        try:
-            keyring.set_password(SERVICE, _account(config) + "#token", blob)
-            _clear_token_fallback()
-            return True
-        except Exception as error:
-            logger.warning("Could not store token in the keychain: %s", error)
+    if _set_secret(_account(config) + "#token", blob):
+        _clear_token_fallback()
+        return True
 
     path = token_fallback_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -140,27 +157,17 @@ def save_token(config, token, hours):
 
 
 def load_token(config):
-    """The stored token, or None when it is missing or already expired."""
-    blob = None
-    keyring = _keyring()
-    if keyring is not None:
-        try:
-            blob = keyring.get_password(SERVICE, _account(config) + "#token")
-        except Exception as error:
-            logger.warning("Could not read token from the keychain: %s", error)
-
-    stored = json.loads(blob) if blob else read_json(token_fallback_path())
-    if not isinstance(stored, dict):
-        return None
-
+    """The stored token, or None when it is missing, damaged or expired."""
+    blob = _get_secret(_account(config) + "#token")
     try:
+        stored = json.loads(blob) if blob else read_json(token_fallback_path())
+        token = stored["token"]
         expires = datetime.fromisoformat(stored["expires"])
+        if expires <= datetime.now(timezone.utc):
+            return None
     except (ValueError, KeyError, TypeError):
         return None
-
-    if expires <= datetime.now(timezone.utc):
-        return None
-    return stored["token"]
+    return token
 
 
 def _clear_token_fallback():
@@ -172,13 +179,6 @@ def _clear_token_fallback():
 
 def forget(config):
     """Drop both secrets, e.g. when the server or user changes."""
-    keyring = _keyring()
-    if keyring is not None:
-        for account in (_account(config), _account(config) + "#token"):
-            try:
-                keyring.delete_password(SERVICE, account)
-            except Exception:
-                # Deleting an entry that was never stored raises, and that is
-                # the outcome we wanted anyway.
-                pass
+    for account in (_account(config), _account(config) + "#token"):
+        _delete_secret(account)
     _clear_token_fallback()

@@ -114,11 +114,11 @@ def _list_jobs(deadline):
     client = connect(cfg, deadline)
 
     filters = {}
-    if cfg.get("only_completed", True):
+    if cfg["only_completed"]:
         filters["status"] = "complete"
 
     numbers = client.jobs(**filters)
-    wanted = int(cfg.get("job_count", 25))
+    wanted = int(cfg["job_count"])
     numbers = numbers[:wanted]
 
     memo = cache.JobCache.load(cfg)

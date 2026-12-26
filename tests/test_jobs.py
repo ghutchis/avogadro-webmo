@@ -62,7 +62,7 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(
         jobs.config,
         "load_config",
-        lambda: {"url": "u", "username": "guest", "job_count": 25, "only_completed": True},
+        lambda: {**jobs.config.DEFAULTS, "url": "u", "username": "guest"},
     )
     return client
 

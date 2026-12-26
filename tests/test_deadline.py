@@ -8,6 +8,7 @@ import requests
 from avogadro_webmo import cache, config, jobs
 
 CFG = {
+    **config.DEFAULTS,
     "url": "https://host.example/cgi-bin/webmo/rest.cgi",
     "username": "guest",
 }

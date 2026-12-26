@@ -31,9 +31,9 @@ def _login(argv):
                 "Server URL": url,
                 "Username": username,
                 "Password": password,
-                "Session length (hours)": 24,
-                "Jobs to list": 25,
-                "Only completed jobs": True,
+                "Session length (hours)": config.DEFAULTS["session_hours"],
+                "Jobs to list": config.DEFAULTS["job_count"],
+                "Only completed jobs": config.DEFAULTS["only_completed"],
             }
         }
     )
