@@ -2195,4 +2195,8 @@ packages:
   timestamp: 1786599623274
 - pypi: ./
   name: avogadro-webmo
+  requires_dist:
+  - requests>=2.32
+  - keyring>=25
+  - platformdirs>=4
   requires_python: '>=3.11'

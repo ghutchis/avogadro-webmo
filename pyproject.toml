@@ -6,7 +6,8 @@ authors = [{ name = "Geoff Hutchison", email = "geoff.hutchison@gmail.com" }]
 license = "BSD-3-Clause"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+# Also listed for pixi below; Avogadro falls back to pip when pixi is missing.
+dependencies = ["requests>=2.32", "keyring>=25", "platformdirs>=4"]
 
 # Avogadro runs a feature of this plugin as:
 #     pixi run avogadro-webmo <identifier> [--user-options] [--lang <locale>]
