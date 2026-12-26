@@ -20,17 +20,19 @@ REFUSED = (
 )
 
 
-def connect(cfg=None):
+def connect(cfg=None, deadline=None):
     """A client with a live token, renewing silently if one is stored.
 
     Raises WebMOAuthError with something the user can act on when there is no
-    way to get a session without them typing a password again.
+    way to get a session without them typing a password again. No request the
+    client makes, signing in included, runs past a deadline.
     """
     cfg = cfg or config.load_config()
     if not cfg.get("url") or not cfg.get("username"):
         raise WebMOAuthError(NOT_CONFIGURED)
 
     client = WebMOClient(cfg["url"], cfg["username"], config.load_token(cfg))
+    client.deadline = deadline
 
     def sign_in():
         # If the password went into the keychain we can renew without

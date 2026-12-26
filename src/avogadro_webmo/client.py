@@ -9,6 +9,7 @@ control, and its get_folders() expects a list where the server returns a dict.
 None of that survives contact with a 30 s subprocess budget.
 """
 
+import time
 import urllib.parse
 
 import requests
@@ -20,6 +21,10 @@ DEFAULT_TIMEOUT = (5.0, 15.0)
 
 class WebMOError(RuntimeError):
     """The server, or the transport, refused."""
+
+
+class WebMOTimeout(WebMOError):
+    """No answer in the time there was to wait for one."""
 
 
 class WebMOAuthError(WebMOError):
@@ -66,6 +71,8 @@ class WebMOClient:
         # A callable which logs in again, setting self.token, for when the
         # server drops a session we still believed in.
         self.renew = None
+        # A time.monotonic() value no request may run past, or None.
+        self.deadline = None
         self._session = requests.Session()
 
     # -- transport ----------------------------------------------------------
@@ -88,18 +95,19 @@ class WebMOClient:
         if auth:
             params.update(token=self.token, username=self.username)
 
+        timeout = self._timeout()
         try:
             response = self._session.request(
                 method,
                 self.url + path,
                 params=params,
                 data=data,
-                timeout=self.timeout,
+                timeout=timeout,
             )
         except requests.RequestException as error:
             # Never quote the exception: its URL carries the session token, and
             # the traceback reaches stderr, which Avogadro may show.
-            raise WebMOError(_transport_error(self.url, error)) from None
+            raise _transport_error(self.url, error) from None
 
         if response.status_code == 401:
             raise WebMOAuthError(_server_error(response) or "Not authorized.")
@@ -120,6 +128,16 @@ class WebMOClient:
         if isinstance(payload, dict) and payload.get("error"):
             raise WebMOError(str(payload["error"]))
         return payload
+
+    def _timeout(self):
+        """(connect, read), together no longer than what the deadline leaves."""
+        if self.deadline is None:
+            return self.timeout
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise WebMOTimeout(f"{self.url} did not answer in time.")
+        connect = min(self.timeout[0], remaining / 4)
+        return (connect, min(self.timeout[1], remaining - connect))
 
     # -- sessions -----------------------------------------------------------
 
@@ -163,13 +181,15 @@ class WebMOClient:
 
 
 def _transport_error(url, error):
-    """A description of a failed request which names only the endpoint."""
+    """An error for a failed request which names only the endpoint."""
     # ConnectTimeout is also a ConnectionError, so Timeout is checked first.
     if isinstance(error, requests.Timeout):
-        return f"{url} did not answer in time."
+        return WebMOTimeout(f"{url} did not answer in time.")
     if isinstance(error, requests.exceptions.SSLError):
-        return f"The secure connection to {url} failed. Check its certificate."
-    return f"Could not reach {url} ({type(error).__name__})."
+        return WebMOError(
+            f"The secure connection to {url} failed. Check its certificate."
+        )
+    return WebMOError(f"Could not reach {url} ({type(error).__name__}).")
 
 
 def _server_error(response):

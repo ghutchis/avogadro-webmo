@@ -12,7 +12,9 @@ again, though, so it only ever has to be fetched once.
 import hashlib
 import json
 import logging
+import os
 import re
+import tempfile
 import urllib.parse
 from pathlib import Path
 
@@ -49,56 +51,61 @@ class JobCache:
     def __init__(self, path, entries=None):
         self.path = path
         self.entries = entries or {}
-        self.hits = 0
-        self.misses = 0
-        self._dirty = False
 
     @classmethod
     def load(cls, cfg):
         path = cache_path(cfg)
-        entries = read_json(path)
-        return cls(path, entries if isinstance(entries, dict) else {})
+        stored = read_json(path)
+        if not isinstance(stored, dict):
+            stored = {}
+        entries = {
+            number: metadata
+            for number, metadata in stored.items()
+            if number.isdecimal() and isinstance(metadata, dict)
+        }
+        return cls(path, entries)
 
     def get(self, number):
-        metadata = self.entries.get(str(number))
-        if metadata is None:
-            self.misses += 1
-            return None
-        self.hits += 1
-        return metadata
+        return self.entries.get(str(number))
 
     def put(self, number, metadata):
-        """Only finished jobs are kept; a running one would go stale at once."""
+        """Only finished jobs are kept; a running one would go stale at once.
+
+        Written straight away: Avogadro kills the process on a timeout or a
+        cancel, and what was already fetched should survive that.
+        """
         status = str(metadata.get("jobStatus", "")).lower()
         if status not in TERMINAL_STATES:
             return
         self.entries[str(number)] = metadata
-        self._dirty = True
-
-    def save(self):
-        if not self._dirty:
-            return
         self._evict()
+        self._write()
+
+    def _write(self):
+        # Replace the file in one step, so a kill cannot leave half of it.
+        temporary = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(
-                json.dumps(self.entries, separators=(",", ":")), encoding="utf-8"
-            )
+            with tempfile.NamedTemporaryFile(
+                "w",
+                encoding="utf-8",
+                dir=self.path.parent,
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temporary = Path(handle.name)
+                handle.write(json.dumps(self.entries, separators=(",", ":")))
+            os.replace(temporary, self.path)
         except OSError as error:
             # A cache that cannot be written is slow, not broken.
             logger.warning("Could not write cache %s: %s", self.path, error)
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def _evict(self):
         if len(self.entries) <= MAX_ENTRIES:
             return
-
-        def sort_key(number):
-            try:
-                return (1, int(number))
-            except ValueError:
-                return (0, 0)  # unparseable keys go first
-
-        keep = sorted(self.entries, key=sort_key)[-MAX_ENTRIES:]
+        keep = sorted(self.entries, key=int)[-MAX_ENTRIES:]
         self.entries = {number: self.entries[number] for number in keep}
 
 

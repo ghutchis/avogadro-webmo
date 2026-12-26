@@ -146,12 +146,6 @@ def test_a_second_listing_asks_the_server_for_nothing(offline, monkeypatch):
     assert len(table["rows"]) == 2
 
 
-def test_the_status_line_says_where_the_rows_came_from(offline):
-    jobs.user_options({})
-    status = jobs.user_options({})["userOptions"]["Status"]["default"]
-    assert "1 from cache, 1 fetched." in status
-
-
 def test_opening_a_job_reuses_the_metadata_the_picker_cached(offline, monkeypatch):
     jobs.user_options({})  # fills the cache
 

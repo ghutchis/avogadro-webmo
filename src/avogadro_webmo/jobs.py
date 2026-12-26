@@ -8,7 +8,7 @@ import logging
 import time
 
 from . import cache, config, qcjson
-from .client import WebMOAuthError, WebMOError
+from .client import WebMOAuthError, WebMOError, WebMOTimeout
 from .session import connect
 
 logger = logging.getLogger(__name__)
@@ -18,15 +18,17 @@ DELIMITER = "\t"
 
 HEADERS = ["Job", "Name", "Calculation", "Engine", "Date"]
 
-# --user-options is killed at 30 s. Stop fetching well before that and show a
-# short list rather than being killed and showing an empty dialog.
+# --user-options is killed at 30 s. Everything the listing asks of the server
+# has to fit well inside that, showing a short list rather than being killed
+# and showing an empty dialog.
 FETCH_BUDGET_SECONDS = 20.0
 
 
 def user_options(_avo_input=None):
     """Built fresh on every activation, which is the point of "dynamic"."""
+    deadline = time.monotonic() + FETCH_BUDGET_SECONDS
     try:
-        rows, status = _list_jobs()
+        rows, status = _list_jobs(deadline)
     except WebMOError as error:
         return {"userOptions": _status_only(str(error))}
     except Exception:  # a bug here must not leave an empty dialog
@@ -106,10 +108,10 @@ def run(avo_input):
     }
 
 
-def _list_jobs():
+def _list_jobs(deadline):
     """Rows for the table, plus a line describing what is in them."""
     cfg = config.load_config()
-    client = connect(cfg)
+    client = connect(cfg, deadline)
 
     filters = {}
     if cfg.get("only_completed", True):
@@ -121,35 +123,33 @@ def _list_jobs():
 
     memo = cache.JobCache.load(cfg)
     rows = []
-    deadline = time.monotonic() + FETCH_BUDGET_SECONDS
     truncated = False
     for number in numbers:
         metadata = memo.get(number)
         if metadata is None:
-            # Only a request has to beat the clock; cache hits are free, so a
-            # warm list never gets truncated.
-            if time.monotonic() > deadline:
+            # Only a request has to beat the clock; cache hits are free, so
+            # they are still listed once time is up.
+            if time.monotonic() >= deadline:
                 truncated = True
-                break
+                continue
             try:
                 metadata = client.job(number)
             except WebMOAuthError:
                 raise  # no job will load, so say why instead of skipping all
+            except WebMOTimeout:
+                truncated = True
+                continue
             except WebMOError as error:
                 logger.warning("Skipping job %s: %s", number, error)
                 continue
             memo.put(number, metadata)
         rows.append(_row(number, metadata))
-    memo.save()
 
     where = f"{cfg['username']} @ {cfg['url']}"
     status = f"{len(rows)} of {len(numbers)} recent jobs · {where}"
-    if memo.hits:
-        status += f"\n{memo.hits} from cache, {memo.misses} fetched."
     if truncated:
         status += (
-            f"\nStopped after {FETCH_BUDGET_SECONDS:.0f}s. Lower “Jobs to "
-            "list” in Server Settings for a faster list."
+            f"\nStopped after {FETCH_BUDGET_SECONDS:.0f} s; reopen to list the rest."
         )
     return rows, status
 
