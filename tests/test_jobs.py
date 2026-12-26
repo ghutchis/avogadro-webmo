@@ -78,7 +78,7 @@ def test_the_table_is_selectable_sortable_and_row_shaped(offline):
         "H2N",
         "Molecular Energy",
         "gaussian",
-        "9/1/2026 18:27",
+        "2026-09-01 18:27",
     ]
     # Every row has to match the header width, or cells land under the wrong
     # column once the user sorts.
@@ -111,7 +111,7 @@ def test_the_selected_row_is_read_back_as_a_job_number(offline):
     # Named on the way out; the energy is left for the reader to resolve.
     assert document["name"] == "H2N (1963207)"
     assert "total_energy" not in document["properties"]
-    assert result["message"].endswith("-55.2 Hartree")
+    assert set(result) == {"moleculeFormat", "qcjson"}
     # WebMO supplied connectivity, so Avogadro must not re-perceive bonds.
     assert "bond" not in result
 
@@ -198,3 +198,59 @@ def test_useless_results_are_not_a_plain_message(offline, monkeypatch, results):
     monkeypatch.setattr(offline, "results", lambda number: dict(results))
     reply = jobs.run({"options": {"Job": "1963207"}})
     assert list(reply) == ["warning" if results else "error"]
+
+
+def test_job_numbers_are_padded_to_sort_as_numbers(offline, monkeypatch):
+    offline.numbers = [1963207, 999]
+    monkeypatch.setitem(METADATA, 999, {**METADATA[1963207], "jobNumber": 999})
+    rows = jobs.user_options({})["userOptions"]["Job"]["rows"]
+    assert [row[0] for row in rows] == ["1963207", "    999"]
+
+
+@pytest.mark.parametrize("text", ["", "yesterday", "2026-09-01"])
+def test_an_unfamiliar_date_is_left_alone(text):
+    assert jobs._date(text) == text
+
+
+def test_unfinished_jobs_bring_a_status_column(offline, monkeypatch):
+    cfg = {**jobs.config.load_config(), "only_completed": False}
+    monkeypatch.setattr(jobs.config, "load_config", lambda: cfg)
+    table = jobs.user_options({})["userOptions"]["Job"]
+    assert table["headers"] == jobs.HEADERS + ["Status"]
+    assert [row[-1] for row in table["rows"]] == ["complete", "running"]
+    assert all(len(row) == len(table["headers"]) for row in table["rows"])
+
+
+def test_the_number_field_is_there_even_with_no_jobs(offline):
+    offline.numbers = []
+    options = jobs.user_options({})["userOptions"]
+    assert list(options) == ["Job number", "Status"]
+    assert options["Job number"]["save"] is False
+
+
+def test_a_typed_number_wins_over_the_picked_row(offline):
+    row = jobs.DELIMITER.join(["1963200", "CH2O", "", "", ""])
+    result = jobs.run({"options": {"Job": row, "Job number": " 1963207 "}})
+    assert json.loads(result["qcjson"])["name"] == "H2N (1963207)"
+
+
+def test_a_typed_number_must_be_digits(offline):
+    assert list(jobs.run({"options": {"Job number": "12a"}})) == ["error"]
+
+
+def test_ok_on_the_error_form_does_nothing(offline):
+    assert jobs.run({"options": {}}) == {}
+
+
+def test_the_status_line_names_the_account_and_host(offline, monkeypatch):
+    cfg = {**jobs.config.load_config(), "url": "https://host.example/x/rest.cgi"}
+    monkeypatch.setattr(jobs.config, "load_config", lambda: cfg)
+    status = jobs.user_options({})["userOptions"]["Status"]["default"]
+    assert status == "2 of 2 recent jobs · guest @ host.example"
+
+
+def test_the_molecule_is_named_after_its_job():
+    metadata = {"jobName": "CH2O", "jobNumber": 1963200}
+    assert jobs._molecule_name(metadata) == "CH2O (1963200)"
+    assert jobs._molecule_name({"jobName": "CH2O"}) == "CH2O"
+    assert jobs._molecule_name({"jobNumber": 1}) == ""

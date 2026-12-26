@@ -6,8 +6,10 @@
 import json
 import logging
 import time
+import urllib.parse
+from datetime import datetime
 
-from . import cache, config, qcjson
+from . import cache, config
 from .client import WebMOAuthError, WebMOError, WebMOTimeout
 from .session import connect
 
@@ -28,35 +30,47 @@ def user_options(_avo_input=None):
     """Built fresh on every activation, which is the point of "dynamic"."""
     deadline = time.monotonic() + FETCH_BUDGET_SECONDS
     try:
-        rows, status = _list_jobs(deadline)
+        headers, rows, status = _list_jobs(deadline)
     except WebMOError as error:
         return {"userOptions": _status_only(str(error))}
     except Exception:  # a bug here must not leave an empty dialog
         logger.exception("Building the job list failed")
         return {"userOptions": _status_only("Could not build the job list.")}
 
-    if not rows:
-        return {"userOptions": _status_only(status)}
-
-    return {
-        "userOptions": {
-            "Job": {
-                "type": "table",
-                "order": 1,
-                "selectable": True,
-                "sortable": True,
-                "delimiter": DELIMITER,
-                "headers": HEADERS,
-                "rows": rows,
-                "toolTip": "Pick a job, then press OK to load it.",
-            },
-            "Status": {"type": "text", "order": 2, "default": status},
+    options = {}
+    if rows:
+        options["Job"] = {
+            "type": "table",
+            "order": 1,
+            "selectable": True,
+            "sortable": True,
+            "delimiter": DELIMITER,
+            "headers": headers,
+            "rows": rows,
+            "toolTip": "Pick a job, then press OK to load it.",
         }
+    options["Job number"] = {
+        "type": "string",
+        "order": 2,
+        "default": "",
+        "placeholderText": "Or type a job number",
+        "toolTip": "Loads this job, listed or not, instead of the one picked.",
+        # Avogadro would otherwise restore the number next time, and it would
+        # override the row picked.
+        "save": False,
     }
+    options["Status"] = {"type": "text", "order": 3, "default": status}
+    return {"userOptions": options}
 
 
 def run(avo_input):
-    selected = (avo_input.get("options", {}).get("Job") or "").strip()
+    options = avo_input.get("options", {})
+    if "Job" not in options and "Job number" not in options:
+        return {}  # OK on the form which only explained what went wrong
+
+    selected = (options.get("Job number") or "").strip()
+    if not selected:
+        selected = (options.get("Job") or "").strip()
     if not selected:
         return {"message": "No job selected."}
 
@@ -91,25 +105,28 @@ def run(avo_input):
     if results.get("success") is False:
         return {"warning": f"WebMO reports job {number} did not succeed."}
 
-    qcjson.normalize(results, metadata)
+    name = _molecule_name(metadata)
+    if name:
+        results["name"] = name  # the reader prefers this over "comment"
 
-    summary = qcjson.summarize(results)
-    message = f"Loaded job {number}: {metadata.get('jobName', '')}"
-    if summary:
-        message += f"\n{summary}"
+    # Hand over the raw document: qcschema.cpp treats schema_name "QC_JSON" as
+    # the WebMO variant, so nothing is converted here. No "bond" key: WebMO
+    # supplies connectivity, and asking Avogadro to re-perceive would throw the
+    # engine's own bonding away.
+    return {"moleculeFormat": "qcjson", "qcjson": json.dumps(results)}
 
-    # Hand the raw document to Avogadro's own QC_JSON reader rather than
-    # converting here. No "bond" key: WebMO supplies connectivity, and asking
-    # Avogadro to re-perceive would throw the engine's own bonding away.
-    return {
-        "moleculeFormat": "qcjson",
-        "qcjson": json.dumps(results),
-        "message": message,
-    }
+
+def _molecule_name(metadata):
+    """A name tying the molecule back to its job."""
+    name = metadata.get("jobName") or ""
+    number = metadata.get("jobNumber")
+    if name and number is not None:
+        return f"{name} ({number})"
+    return name
 
 
 def _list_jobs(deadline):
-    """Rows for the table, plus a line describing what is in them."""
+    """Headers and rows for the table, plus a line describing them."""
     cfg = config.load_config()
     client = connect(cfg, deadline)
 
@@ -120,6 +137,10 @@ def _list_jobs(deadline):
     numbers = client.jobs(**filters)
     wanted = int(cfg["job_count"])
     numbers = numbers[:wanted]
+
+    # The status only varies when unfinished jobs are listed too.
+    with_status = not cfg["only_completed"]
+    headers = HEADERS + ["Status"] if with_status else HEADERS
 
     memo = cache.JobCache.load(cfg)
     rows = []
@@ -143,15 +164,32 @@ def _list_jobs(deadline):
                 logger.warning("Skipping job %s: %s", number, error)
                 continue
             memo.put(number, metadata)
-        rows.append(_row(number, metadata))
+        row = _row(number, metadata)
+        if with_status:
+            row.append(str(metadata.get("jobStatus", "")))
+        rows.append(row)
 
-    where = f"{cfg['username']} @ {cfg['url']}"
+    # Avogadro sorts cells as text, so pad the numbers to sort as numbers.
+    width = max((len(row[0]) for row in rows), default=0)
+    for row in rows:
+        row[0] = row[0].rjust(width)
+
+    where = f"{cfg['username']} @ {urllib.parse.urlsplit(cfg['url']).netloc}"
     status = f"{len(rows)} of {len(numbers)} recent jobs · {where}"
     if truncated:
         status += (
             f"\nStopped after {FETCH_BUDGET_SECONDS:.0f} s; reopen to list the rest."
         )
-    return rows, status
+    return headers, rows, status
+
+
+def _date(text):
+    """Cells sort as text, so put the year first. Anything else is left be."""
+    try:
+        when = datetime.strptime(text, "%m/%d/%Y %H:%M")
+    except ValueError:
+        return text
+    return when.strftime("%Y-%m-%d %H:%M")
 
 
 def _row(number, metadata):
@@ -160,7 +198,7 @@ def _row(number, metadata):
         str(metadata.get("jobName", "")),
         str(metadata.get("jobDescription", "")),
         str(metadata.get("jobEngine", "")),
-        str(metadata.get("jobDate", "")),
+        _date(str(metadata.get("jobDate", ""))),
     ]
 
 
