@@ -1,0 +1,136 @@
+name: Update dependencies
+
+# When a package listed in [tool.update-dependencies] in pyproject.toml has a
+# new release on PyPI or conda-forge (whichever it is declared from), raise its
+# ">=" floor and bump the patch version, so that Avogadro's plugin manager
+# offers the update. Avogadro reinstalls the plugin from scratch on update, so
+# it picks up the new release.
+
+on:
+  schedule:
+    - cron: "0 6 * * *" # daily
+  workflow_dispatch:
+
+permissions: {}
+
+# Resolving dependencies can build source distributions, which runs code from
+# PyPI. So "bump" gets a read-only token, and only "pull-request", which never
+# runs pixi or package code, can push.
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.bump.outputs.changed }}
+      version: ${{ steps.bump.outputs.version }}
+      summary: ${{ steps.bump.outputs.summary }}
+      tracked: ${{ steps.lock.outputs.tracked }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for new releases and bump versions
+        id: bump
+        run: python3 .github/scripts/bump_dependency.py >> "$GITHUB_OUTPUT"
+
+      # Only needed when the repository commits pixi.lock.
+      - name: Check for a committed lockfile
+        id: lock
+        if: steps.bump.outputs.changed == 'true'
+        run: |
+          if git ls-files --error-unmatch pixi.lock > /dev/null 2>&1; then
+            echo "tracked=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        if: steps.lock.outputs.tracked == 'true'
+        with:
+          run-install: false
+
+      - name: Update lockfile
+        if: steps.lock.outputs.tracked == 'true'
+        run: pixi lock
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.bump.outputs.changed == 'true'
+        with:
+          name: bumped-files
+          path: |
+            pyproject.toml
+            pixi.lock
+          if-no-files-found: error
+          retention-days: 1
+
+  pull-request:
+    needs: bump
+    if: needs.bump.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Unpack outside the checkout, and copy only the expected files from it:
+      # the artifact comes from the job that ran third-party code.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bumped-files
+          path: ${{ runner.temp }}/bumped-files
+
+      # Commit to a fixed branch and open (or refresh) one pull request with
+      # the gh CLI, which is preinstalled on GitHub runners. The repository
+      # must allow GitHub Actions to create pull requests (Settings > Actions >
+      # General > Workflow permissions).
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.ref_name }}
+          BRANCH: update-dependencies
+          VERSION: ${{ needs.bump.outputs.version }}
+          SUMMARY: ${{ needs.bump.outputs.summary }}
+          LOCK_TRACKED: ${{ needs.bump.outputs.tracked }}
+        run: |
+          files=(pyproject.toml)
+          if [ "$LOCK_TRACKED" = "true" ]; then
+            files+=(pixi.lock)
+          fi
+          for file in "${files[@]}"; do
+            source="$RUNNER_TEMP/bumped-files/$file"
+            if [ ! -f "$source" ] || [ -L "$source" ]; then
+              echo "::error::$file is missing from the artifact"
+              exit 1
+            fi
+            cp "$source" "$file"
+          done
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git switch -C "$BRANCH"
+          git add "${files[@]}"
+          if git diff --cached --quiet; then
+            echo "Nothing to commit."
+            exit 0
+          fi
+          git commit -m "Bump to $VERSION for new dependencies" -m "$SUMMARY"
+          # The branch is regenerated from the base on every run.
+          git push --force origin "$BRANCH"
+
+          title="Bump to $VERSION ($SUMMARY)"
+          body="New releases: $SUMMARY.
+
+          Test the plugin with the new release before merging. Once merged,
+          the Avogadro plugin index picks up the new commit and installed
+          copies show \"Update available\"."
+
+          existing=$(gh pr list --head "$BRANCH" --base "$BASE" --state open \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "$title" --body "$body"
+          else
+            gh pr create --base "$BASE" --head "$BRANCH" \
+              --title "$title" --body "$body"
+          fi

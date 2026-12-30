@@ -49,6 +49,15 @@ test = "pytest -q"
 default = { solve-group = "default" }
 test = { features = ["test"], solve-group = "default" }
 
+# --- Dependency updates ----------------------------------------------------
+
+# .github/workflows/update-dependencies.yml checks daily for new releases of
+# these packages. When there is one, it opens a pull request that raises the ">="
+# floors above, bumps the plugin version and refreshes pixi.lock. Only requests
+# is tracked, since it handles the connection to the WebMO server.
+[tool.update-dependencies]
+track = ["requests"]
+
 # --- Avogadro --------------------------------------------------------------
 
 [tool.avogadro]
