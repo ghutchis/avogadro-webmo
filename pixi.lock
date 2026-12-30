@@ -2196,7 +2196,7 @@ packages:
 - pypi: ./
   name: avogadro-webmo
   requires_dist:
-  - requests>=2.32
+  - requests>=2.34.2
   - keyring>=25
   - platformdirs>=4
   requires_python: '>=3.11'
